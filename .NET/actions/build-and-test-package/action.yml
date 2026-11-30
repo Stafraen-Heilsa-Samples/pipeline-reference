@@ -1,0 +1,289 @@
+name: 'build-and-test-package'
+description: Builds and runs tests for Nuget Package projects
+inputs:
+  test-project-path:
+    description: Path to the unit-test project, relative to the root folder of the solution, leave empty to disable unit-tests from running
+    required: false
+  dotnet-version:
+    description: Version of the .NET framework to use
+    required: false
+    default: '10.x'
+  repository-token:
+    description: The github token passed from secrets
+    required: false
+  repository-user:
+    description: The github user that the token applies to
+    required: false
+    default: '<ci-bot-user>'
+  version-file-path:
+    description: The path to the file that contains the version info, either csproj file or build.props file
+    required: false
+    default: 'Directory.Build.props'
+  sonar-token:
+    description: Secret token for SONAR code coverage reporting
+    required: false
+  sonar-project-key:
+    description: Specifies the key of the analyzed project in SonarCloud.
+    required: false
+  sonar-organization:
+    description: SonarCloud organization key
+    required: false
+    default: '<sonar-organization>'
+  sonar-exclusions:
+    description: Configure the directories or files that should be completely ignored by the analysis. If using directories make sure they end with "/**"
+    default: "Tests/**"
+    required: false
+  sonar-testdir:
+    description: The top level directory that contains all the tests in the project, default is "Tests/**"
+    default: "Tests/**"
+    required: false
+  sonar-additional-settings:
+    description: Any additional sonarcloud settings to apply to the command-line, example /d:sonar.sensor.cache.project.enable=true
+    required: false
+  sonar-disabled:
+    description: When set to true then all sonar functionality is disabled for the build
+    default: 'false'
+    required: false
+outputs:
+  publish-path:
+    description: The path to the final project artifacts, this will be a list of the dlls and other published artifacts, ready for packaging
+    value: ${{ steps.publish.outputs.publish_path }}
+runs:
+  using: "composite"
+  steps:
+    - name: WARNING MESSAGE, SONAR DISABLED
+      if: inputs.sonar-disabled
+      shell: bash
+      run: |
+        echo "::warning::Sonar scanning is deliberately disabled for this package"
+
+    - name: Validate sonar-token if sonar is enabled
+      shell: bash
+      run: |
+        if [[ "${{ inputs.sonar-disabled }}" == "false" ]]; then
+          echo "::notice::Sonar scanning is enabled for this package"
+          if [[ -z "${{ inputs.sonar-token }}" ]]; then
+            echo "::error::sonar-token is required when sonar-disabled is false"
+            exit 1
+          fi
+          if [[ -z "${{ inputs.sonar-project-key }}" ]]; then
+            echo "::error::sonar-project-key is required when sonar-disabled is false"
+            exit 1
+          fi
+        fi
+
+    - name: WARNING MESSAGE, Unit-tests are disabled
+      if: inputs.test-project-path == ''
+      shell: bash
+      run: |
+        echo "::warning::No unit-tests are specified for this package"
+
+    - name: Set up .NET ${{ inputs.dotnet-version }}
+      uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      with:
+        dotnet-version: ${{ inputs.dotnet-version }}
+
+    - name: Add the Directorate nuget configuration if not already present
+      if: inputs.repository-token != ''
+      shell: bash
+      run: |
+        : Add the Directorate nuget configuration if not already present
+        dotnet nuget list source
+        dotnet nuget list source | grep -E "Stafraen-Heilsa" && dotnet nuget remove source github
+        dotnet nuget list source
+        NEW_FEED="https://nuget.pkg.github.com/Stafraen-Heilsa/index.json"
+        dotnet nuget add source \
+          --username ${{ inputs.repository-user }} \
+          --password ${{ inputs.repository-token }} \
+          --store-password-in-clear-text \
+          --name github "$NEW_FEED"
+        dotnet nuget list source
+
+    - name: Restore dependencies
+      shell: bash
+      run: |
+        : Restore dependencies
+        echo "::group::Dotnet Restore Output"
+        dotnet restore ${{ inputs.project-solution-dir }}
+        echo "::endgroup::"
+
+    - name: What is the top level directory structure?
+      shell: bash
+      if: inputs.debug == 'true'
+      run: |
+        : What is the top level directory structure?
+        echo "::group::Top level directory contents"
+        ls -a
+        echo "::endgroup::"
+
+    - name: What is the complete directory tree?
+      shell: bash
+      if: inputs.debug == 'true'
+      run: |
+        : What is the complete directory tree?
+        echo "::group::Full Directory Tree"
+        find . | sed -e "s/[^-][^\/]*\//  |/g" -e "s/|\([^ ]\)/└─ \1/"
+        echo "::endgroup::"
+
+    - name: Construct version string
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      id: version_string
+      with:
+        result-encoding: string
+        script: |
+          // Construct the version string 
+          var d = new Date();
+          var calVersionString = d.getFullYear()  + '.' + (d.getMonth()+1).toString().padStart(2, '0') + '.' + d.getDate().toString().padStart(2, '0') + '.' +d.getHours().toString().padStart(2, '0') + d.getMinutes().toString().padStart(2, '0');
+          console.log("calVersionString: "+calVersionString);
+          
+          // Returns the version number as parsed from the ref
+          return calVersionString;
+
+    - name: Construct version suffix if available
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      id: version_suffix
+      with:
+        result-encoding: string
+        script: |
+          const findFirstNonEmptyString = arr => arr.find(str => str.trim().toLowerCase() !== '') || '';
+          const slugify = str => str.trim().toLowerCase().replace(/[^a-z0-9]/g, '-').replace(/\s+/g, '-').replace(/-+/g, '-');
+          const refs = ['${{ github.head_ref }}', '${{ github.ref }}', '${{ github.event.pull_request.head.ref }}', '${{ github.event.workflow_run.head_branch }}', '${{ github.event.workflow_run.pull_requests[0].head.ref }}'];
+          
+          const head_ref_raw = findFirstNonEmptyString(refs).toLowerCase();
+          console.log("head_ref_raw: "+head_ref_raw);
+          
+          // Remove any prefix if there is one, this will be true for feature branches being pushed in
+          const head_ref = head_ref_raw.startsWith('refs/heads/') ? head_ref_raw.slice('refs/heads/'.length) : head_ref_raw;
+          console.log("head_ref: "+head_ref);
+          
+          // Construct the version suffix 
+          var versionSuffix = '';
+          if( head_ref !== 'main' ){
+            // If we are not on the main branch then append a modified at the end of the version
+            versionSuffix = '-' + slugify(head_ref);
+            console.log("versionSuffix: "+versionSuffix);
+          } else {
+            console.log("On main branch, no version suffix is used: "+versionSuffix);
+          }
+          
+          // Returns the version suffix
+          return versionSuffix;
+
+    - name: Save Version as job output to make accessible to other jobs
+      id: publish
+      shell: bash
+      run: |
+        TMP_VER=${{steps.version_string.outputs.result}}
+        echo "VERSION=$(echo $TMP_VER)" >> $GITHUB_ENV
+        
+        TMP_VER=${{steps.version_suffix.outputs.result}}
+        echo "VERSION_SUFFIX=$(echo $TMP_VER)" >> $GITHUB_ENV
+
+    - name: Update the Directory.Build.props file in the root directory with build info
+      shell: bash
+      run: |
+        echo "Version: " $VERSION
+        echo "Version Suffix: " $VERSION_SUFFIX
+        sed -i "s/\(<InformationalVersion>\).*\(<\/InformationalVersion>\)/\1{\"version\":\"${VERSION}${VERSION_SUFFIX}\", \"runid\":\"${{ github.run_id }}\", \"commitsha\":\"${{ github.sha }}\"\}<\/InformationalVersion>/" ${{ inputs.version-file-path }}
+        sed -i "s/\(<VersionPrefix>\).*\(<\/VersionPrefix>\)/\1${VERSION}<\/VersionPrefix>/" ${{ inputs.version-file-path }}
+        sed -i "s/\(<VersionSuffix>\).*\(<\/VersionSuffix>\)/\1${VERSION_SUFFIX}<\/VersionSuffix>/" ${{ inputs.version-file-path }}
+        sed -i "s/\(<Version>\).*\(<\/Version>\)/\1${VERSION}<\/Version>/" ${{ inputs.version-file-path }}
+        sed -i "s/\(<FileVersion>\).*\(<\/FileVersion>\)/\1${VERSION}<\/FileVersion>/" ${{ inputs.version-file-path }}
+        sed -i "s/\(<version>\).*\(<\/version>\)/\1${VERSION}${VERSION_SUFFIX}<\/version>/" ${{ inputs.version-file-path }}
+
+    - name: What is the contents of the version file
+      shell: bash
+      run: |
+        cat ${{ inputs.version-file-path }}
+
+    - name: Cache SonarCloud packages
+      if: inputs.sonar-disabled != 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~\sonar\cache
+        key: ${{ runner.os }}-sonar
+        restore-keys: ${{ runner.os }}-sonar
+
+    - name: Cache SonarCloud scanner
+      if: inputs.sonar-disabled != 'true'
+      id: cache-sonar-scanner
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .\.sonar\scanner
+        key: ${{ runner.os }}-sonar-scanner
+        restore-keys: ${{ runner.os }}-sonar-scanner
+
+    - name: Install SonarCloud scanner
+      if: steps.cache-sonar-scanner.outputs.cache-hit != 'true' && inputs.sonar-disabled != 'true'
+      shell: bash
+      run: |
+        : Install SonarCloud scanner
+        mkdir -p ~/.sonar/scanner
+        dotnet tool update dotnet-sonarscanner --tool-path ~/.sonar/scanner
+
+    - name: Install DotnetCoverage tool
+      if: inputs.test-project-path != ''
+      shell: bash
+      run: |
+        : Install DotnetCoverage tool
+        mkdir -p ~/.coverage
+        dotnet tool update dotnet-coverage --tool-path ~/.coverage
+
+    - name: Start Sonar Quality Monitoring
+      if: inputs.sonar-disabled != 'true'
+      shell: bash
+      run: |
+        : Start Sonar Quality Monitoring
+        echo "::group::Start Sonar Quality Monitoring Output"
+        ~/.sonar/scanner/dotnet-sonarscanner begin /k:"${{ inputs.sonar-project-key }}" /o:"${{ inputs.sonar-organization }}" /d:sonar.token="${{ inputs.sonar-token }}" /d:sonar.host.url="https://sonarcloud.io" /d:sonar.qualitygate.wait=true /d:sonar.dotnet.excludeTestProjects=true /d:sonar.cs.vscoveragexml.reportsPaths=coverage.xml /d:sonar.coverage.exclusions="${{ inputs.sonar-testdir }}" /d:sonar.test.exclusions="${{ inputs.sonar-testdir }}" /d:sonar.exclusions="${{ inputs.sonar-exclusions }} ${{ inputs.sonar-additional-settings}}"
+        echo "::endgroup::"
+
+    - name: Run unit-tests in Debug build
+      if: inputs.test-project-path != ''
+      shell: bash
+      run: |
+        dotnet build --configuration Debug --no-restore
+        dotnet test ${{ inputs.test-project-path }} --no-restore --property:SolutionDir="${GITHUB_WORKSPACE}/" --results-directory "${GITHUB_WORKSPACE}/TestResults" --logger "trx;LogFilePrefix=testResults"
+
+    - name: Test Coverage
+      if: inputs.test-project-path != ''
+      shell: bash
+      run: |
+        : Test Coverage
+        echo "::group::Test Coverage Output"
+        ~/.coverage/dotnet-coverage collect -f xml -o "coverage.xml" "dotnet test ${{ inputs.test-project-path }} --no-restore --property:SolutionDir=${GITHUB_WORKSPACE}/"
+        ~/.coverage/dotnet-coverage merge -f cobertura -o "coverage-cobertura.xml" coverage.xml
+        echo "::endgroup::"
+
+    - name: Sonar Quality Gate Check
+      if: inputs.sonar-disabled != 'true'
+      shell: bash
+      run: |
+        : Sonar Quality Gate Check
+        echo "::group::Sonar Quality Gate Check Output"
+        ~/.sonar/scanner/dotnet-sonarscanner end /d:sonar.token="${{ inputs.sonar-token }}"
+        echo "::endgroup::"
+
+    - name: Publish coverage report
+      if: inputs.test-project-path != ''
+      continue-on-error: true # This library is sometimes flaky for big files and we really don't want it to break the pipelines if errors occur in the upload
+      uses: 5monkeys/cobertura-action@ee5787cc56634acddedc51f21c7947985531e6eb # v14
+      with:
+        only_changed_files: true # Limiting files to avoid github character limit error
+        show_missing: true
+        show_line: false
+        show_branch: false
+        show_missing_max_length: 50 # Limiting lines to avoid github character limit error
+        path: coverage-cobertura.xml
+        minimum_coverage: 80
+        report_name: "Test Coverage Report"
+
+    - name: Publish Test Results
+      if: inputs.test-project-path != ''
+      uses: EnricoMi/publish-unit-test-result-action@7622c5bf3d112a72ab4fa3951c2aa5723d8ab92d # v2.25.0
+      with:
+        large_files: true
+        files: |
+          ${GITHUB_WORKSPACE}/TestResults/*.xml
+          ${GITHUB_WORKSPACE}/TestResults/*.trx
+          ${GITHUB_WORKSPACE}/TestResults/*.json

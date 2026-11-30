@@ -1,0 +1,337 @@
+name: 'build-and-test'
+description: Restores and builds a .NET solution, runs unit tests with coverage and the SonarCloud quality gate
+inputs:
+  debug:
+    description: Turn on debug information
+    required: false
+    default: 'false'
+  test-project-path:
+    description: Path to the unit-test project, relative to the root folder of the solution, leave empty to disable unit-tests from running
+    required: false
+  dotnet-version:
+    description: Version of the .NET framework to use
+    required: false
+    default: '10.x'
+  local-package-sources:
+    description: 'Additional local package sources to add (comma-separated list of paths, e.g., "./LocalPackages,./OtherPackages")'
+    required: false
+    default: ''
+  repository-token:
+    description: The github token passed from secrets
+    required: false
+  repository-user:
+    description: The github user that the token applies to
+    required: false
+    default: '<ci-bot-user>'
+  sonar-token:
+    description: Secret token for SONAR code coverage reporting
+    required: false
+  sonar-project-key:
+    description: Specifies the key of the analyzed project in SonarCloud.
+    required: false
+  sonar-organization:
+    description: SonarCloud organization key
+    required: false
+    default: '<sonar-organization>'
+  sonar-exclusions:
+    description: Configure the directories or files that should be completely ignored by the analysis. If using directories make sure they end with "/**"
+    required: false
+    default: "Tests/**"
+  sonar-testdir:
+    description: The top level directory that contains all the tests in the project, default is "Tests/**"
+    default: "Tests/**"
+    required: false
+  sonar-additional-settings:
+    description: Any additional sonarcloud settings to apply to the command-line, example /d:sonar.sensor.cache.project.enable=true
+    required: false
+  version:
+    description: The version number to assign to the assembly
+    required: true
+  sonar-disabled:
+    description: When set to true then all sonar functionality is disabled for the build
+    default: 'false'
+    required: true
+  project-solution-dir:
+    description: The top level directory that contains all the solution file in the project, default is "./"
+    default: "./"
+    required: false
+outputs:
+  publish-path:
+    description: The path to the final project artifacts, this will be a list of the dlls and other published artifacts, ready for packaging
+    value: ${{ steps.publish.outputs.publish_path }}
+runs:
+  using: "composite"
+  steps:
+    - name: WARNING MESSAGE, SONAR DISABLED
+      if: inputs.sonar-disabled
+      shell: bash
+      run: |
+        echo "::warning::Sonar scanning is deliberately disabled for this package"
+
+    - name: Validate sonar-token if sonar is enabled
+      shell: bash
+      run: |
+        if [[ "${{ inputs.sonar-disabled }}" == "false" ]]; then
+          echo "::notice::Sonar scanning is enabled for this package"
+          if [[ -z "${{ inputs.sonar-token }}" ]]; then
+            echo "::error::sonar-token is required when sonar-disabled is false"
+            exit 1
+          fi
+          if [[ -z "${{ inputs.sonar-project-key }}" ]]; then
+            echo "::error::sonar-project-key is required when sonar-disabled is false"
+            exit 1
+          fi
+        fi
+
+    - name: WARNING MESSAGE, Unit-tests are disabled
+      if: inputs.test-project-path == ''
+      shell: bash
+      run: |
+        echo "::warning::No unit-tests are specified for this package"
+
+    - name: Set up .NET ${{ inputs.dotnet-version }}
+      uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+      with:
+        dotnet-version: ${{ inputs.dotnet-version }}
+
+    - name: Add the Directorate nuget configuration if not already present
+      if: inputs.repository-token != ''
+      shell: bash
+      run: |
+        : Add the Directorate nuget configuration if not already present
+        dotnet nuget list source
+        dotnet nuget list source | grep -E "Stafraen-Heilsa" && dotnet nuget remove source github
+        dotnet nuget list source
+        NEW_FEED="https://nuget.pkg.github.com/Stafraen-Heilsa/index.json"
+        dotnet nuget add source \
+          --username ${{ inputs.repository-user }} \
+          --password ${{ inputs.repository-token }} \
+          --store-password-in-clear-text \
+          --name github "$NEW_FEED"
+        dotnet nuget list source
+
+    - name: Add local package sources if specified
+      if: inputs.local-package-sources != ''
+      shell: bash
+      run: |
+        : Add local package sources if specified
+        IFS=',' read -ra SOURCES <<< "${{ inputs.local-package-sources }}"
+        for source_path in "${SOURCES[@]}"; do
+          source_path=$(echo "$source_path" | xargs) # trim whitespace
+          
+          # Convert relative path to absolute path
+          if [[ "$source_path" == ./* ]]; then
+            absolute_path="${GITHUB_WORKSPACE}/${source_path#./}"
+          elif [[ "$source_path" == /* ]]; then
+            absolute_path="$source_path"
+          else
+            absolute_path="${GITHUB_WORKSPACE}/$source_path"
+          fi
+          
+          if [ -d "$absolute_path" ]; then
+            echo "Adding local package source: $absolute_path"
+            source_name="local-$(basename "$source_path")"
+            dotnet nuget list source | grep "$source_name" && dotnet nuget remove source "$source_name" || true
+            dotnet nuget add source --name "$source_name" "$absolute_path"
+          else
+            echo "::warning::Local package source directory not found: $absolute_path"
+          fi
+        done
+        dotnet nuget list source
+
+    - name: Restore dependencies
+      shell: bash
+      run: |
+        : Restore dependencies
+        echo "::group::Dotnet Restore Output"
+        dotnet restore ${{ inputs.project-solution-dir }}
+        echo "::endgroup::"
+
+    - name: What is the top level directory structure?
+      shell: bash
+      if: inputs.debug == 'true'
+      run: |
+        : What is the top level directory structure?
+        echo "::group::Top level directory contents"
+        ls -a
+        echo "::endgroup::"
+
+    - name: What is the complete directory tree?
+      shell: bash
+      if: inputs.debug == 'true'
+      run: |
+        : What is the complete directory tree?
+        echo "::group::Full Directory Tree"
+        find . | sed -e "s/[^-][^\/]*\//  |/g" -e "s/|\([^ ]\)/└─ \1/"
+        echo "::endgroup::"
+
+    - name: Clean Version number, must conform to the recommended format - major.minor.build.revision
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      id: clean_version
+      with:
+        result-encoding: string
+        script: |
+          let formatDate = function() {
+            const now = new Date();
+          
+            const year = now.getFullYear();
+            const month = String(now.getMonth() + 1).padStart(2, '0'); // Months are 0-based, so we add 1
+            const day = String(now.getDate()).padStart(2, '0');
+            const hours = String(now.getHours()).padStart(2, '0');
+            const minutes = String(now.getMinutes()).padStart(2, '0');
+          
+            return `${year}.${month}.${day}.${hours}${minutes}`;
+          };
+          
+          const addTimeToVersion = function(versionTxt){
+            const now = new Date();
+            const hours = String(now.getHours()).padStart(2, '0');
+            const minutes = String(now.getMinutes()).padStart(2, '0');
+          
+            return `${versionTxt}.${hours}${minutes}`;
+          }
+        
+          const in_version = '${{ inputs.version }}';
+          const reg = /[0-9]{4}\.[0-9]{2}\.[0-9]{2}/mi;
+          let version_val = in_version.length >= 10 ? reg.exec(in_version.substr(0,10)) : in_version;
+          // If the first 10 characters in the version string are not a match to a calendar version then use today's date!
+          if( version_val == null || version_val.length <= 0 || version_val === '0.0.0' ){
+            return formatDate();
+          }
+          return addTimeToVersion(version_val[0]);
+          
+
+    - name: Extract Repository Name
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      id: get_reponame
+      with:
+        result-encoding: string
+        script: |
+          const findFirstNonEmptyString = arr => arr.find(str => str.trim().toLowerCase() !== '') || '';
+          
+          // Get the repo name from the github context
+          const github_rep_full = '${{ github.repository }}'.split('/');
+          const github_rep = github_rep_full && github_rep_full.length > 0 ? github_rep_full[github_rep_full.length-1] : '';
+          const github_repo_names = ['${{ github.event.repository.name }}', github_rep]; // The repo name can be in two places in the github context, try them both
+          
+          const repo_name = findFirstNonEmptyString(github_repo_names).toLowerCase();
+          console.log("repo_name: "+repo_name);
+      
+          // Returns the short name of the repository
+          return repo_name;
+
+    - name: Update the Directory.Build.props file in the root directory with build info
+      shell: bash
+      run: |
+        : Update the Directory.Build.props file in the root directory with build info
+        echo inputs.version: ${{ inputs.version }}
+        echo clean.version: ${{steps.clean_version.outputs.result}}
+        sed -i "s/\(<InformationalVersion>\).*\(<\/InformationalVersion>\)/\1{\"service\":\"${{ steps.get_reponame.outputs.result }}\", \"version\":\"${{ inputs.version }}\", \"runid\":\"${{ github.run_id }}\", \"commitsha\":\"${{ github.sha }}\"\}<\/InformationalVersion>/" Directory.Build.props
+        sed -i "s/\(<Version>\).*\(<\/Version>\)/\1${{steps.clean_version.outputs.result}}<\/Version>/" Directory.Build.props
+        sed -i "s/\(<version>\).*\(<\/version>\)/\1${{steps.clean_version.outputs.result}}<\/version>/" Directory.Build.props
+        sed -i "s/\(<FileVersion>\).*\(<\/FileVersion>\)/\1${{steps.clean_version.outputs.result}}<\/FileVersion>/" Directory.Build.props
+        cat Directory.Build.props
+
+    # Internal release-metadata step omitted from the published version.
+
+    - name: Cache SonarCloud packages
+      if: inputs.sonar-disabled != 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~\sonar\cache
+        key: ${{ runner.os }}-sonar
+        restore-keys: ${{ runner.os }}-sonar
+
+    - name: Cache SonarCloud scanner
+      if: inputs.sonar-disabled != 'true'
+      id: cache-sonar-scanner
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: .\.sonar\scanner
+        key: ${{ runner.os }}-sonar-scanner
+        restore-keys: ${{ runner.os }}-sonar-scanner
+
+    - name: Install SonarCloud scanner
+      if: steps.cache-sonar-scanner.outputs.cache-hit != 'true' && inputs.sonar-disabled != 'true'
+      shell: bash
+      run: |
+        : Install SonarCloud scanner
+        mkdir -p ~/.sonar/scanner
+        dotnet tool update dotnet-sonarscanner --tool-path ~/.sonar/scanner
+
+    - name: Install DotnetCoverage tool
+      if: inputs.test-project-path != ''
+      shell: bash
+      run: |
+        : Install DotnetCoverage tool
+        mkdir -p ~/.coverage
+        dotnet tool update dotnet-coverage --tool-path ~/.coverage
+
+    - name: Set TestResults environment variable
+      shell: bash
+      run: |
+        : Set TestResults environment variable
+        echo "TESTRESULTS_DIR=$(echo ${GITHUB_WORKSPACE}/TestResults)" >> $GITHUB_ENV
+
+    - name: Start Sonar Quality Monitoring
+      if: inputs.sonar-disabled != 'true'
+      shell: bash
+      run: |
+        : Start Sonar Quality Monitoring
+        echo "::group::Start Sonar Quality Monitoring Output"
+        ~/.sonar/scanner/dotnet-sonarscanner begin /k:"${{ inputs.sonar-project-key }}" /o:"${{ inputs.sonar-organization }}" /d:sonar.token="${{ inputs.sonar-token }}" /d:sonar.host.url="https://sonarcloud.io" /d:sonar.qualitygate.wait=true /d:sonar.dotnet.excludeTestProjects=true /d:sonar.cs.vscoveragexml.reportsPaths=coverage.xml /d:sonar.coverage.exclusions="${{ inputs.sonar-testdir }}" /d:sonar.test.exclusions="${{ inputs.sonar-testdir }}" /d:sonar.exclusions="${{ inputs.sonar-exclusions }} ${{ inputs.sonar-additional-settings}}"
+        echo "::endgroup::"
+
+    - name: Unit-tests
+      if: inputs.test-project-path != ''
+      shell: bash
+      run: |
+        : Unit-tests
+        echo "::group::Unit-Tests Output"
+        dotnet test ${{ inputs.test-project-path }} --configuration Debug --no-restore --property:SolutionDir="${GITHUB_WORKSPACE}/" --results-directory "${{ env.TESTRESULTS_DIR }}" --logger "trx;LogFilePrefix=testResults"
+        echo "::endgroup::"
+
+    - name: Test Coverage
+      if: inputs.test-project-path != ''
+      shell: bash
+      run: |
+        : Test Coverage
+        echo "::group::Test Coverage Output"
+        ~/.coverage/dotnet-coverage collect -f xml -o "coverage.xml" "dotnet test ${{ inputs.test-project-path }} --no-restore --property:SolutionDir=${GITHUB_WORKSPACE}/"
+        echo "::endgroup::"
+
+    - name: Sonar Quality Gate Check
+      if: inputs.sonar-disabled != 'true'
+      shell: bash
+      run: |
+        : Sonar Quality Gate Check
+        echo "::group::Sonar Quality Gate Check Output"
+        ~/.sonar/scanner/dotnet-sonarscanner end /d:sonar.token="${{ inputs.sonar-token }}"
+        echo "::endgroup::"
+
+    - name: What is in ${{ env.TESTRESULTS_DIR }} folder?
+      shell: bash
+      if: inputs.debug == 'true' && inputs.test-project-path != ''
+      run: |
+        : What is in ${{ env.TESTRESULTS_DIR }} folder?
+        echo "::group::Contents of the ${{ env.TESTRESULTS_DIR }} output folder"
+        find ${{ env.TESTRESULTS_DIR }} | sed -e "s/[^-][^\/]*\//  |/g" -e "s/|\([^ ]\)/└─ \1/"
+        echo "::endgroup::"
+
+    # Limitation in the EncricoMi package requires that we use relative paths, therefore
+    # we must copy the results to a temporary relative folder before attempting to publish them
+    - name: Copy Test Results (needed for the publish of the test results)
+      if: inputs.test-project-path != ''
+      shell: bash
+      run: |
+        : Copy Test Results needed for the publish of the test results
+        cp -Lpr ${{ env.TESTRESULTS_DIR }} test-results-for-publishing
+
+    - name: Publish Test Results
+      if: inputs.test-project-path != ''
+      uses: EnricoMi/publish-unit-test-result-action@7622c5bf3d112a72ab4fa3951c2aa5723d8ab92d # v2.25.0
+      with:
+        files: |
+          test-results-for-publishing/*.xml
+          test-results-for-publishing/*.trx
+          test-results-for-publishing/*.json

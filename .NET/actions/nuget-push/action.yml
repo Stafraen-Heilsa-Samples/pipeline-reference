@@ -1,0 +1,37 @@
+name: 'nuget-push'
+description: Performs a push for one or more packages to the github package repository
+inputs:
+  nuget-username:
+    description: The name of the user for the nuget source, this should be github.actor
+    required: true
+    default: ${{ github.actor }}
+  github-token:
+    description: The github token for the current repository, use secrets.GITHUB_TOKEN.
+    required: true
+  packages-to-upload:
+    description: The GLOB that specifies which packages should be uploaded to the repo.
+    required: true
+    default: "*.nupkg"
+runs:
+  using: "composite"
+  steps:
+    - name: What is the complete directory tree?
+      shell: bash
+      run: |
+        echo "::group::Full Directory Tree"
+        find . | sed -e "s/[^-][^\/]*\//  |/g" -e "s/|\([^ ]\)/└─ \1/"
+        echo "::endgroup::"
+
+    - name: Setup nuget connection
+      shell: bash
+      run: |
+        dotnet nuget list source
+        dotnet nuget list source | grep -E "Stafraen-Heilsa" && dotnet nuget remove source github
+        dotnet nuget list source
+        NEW_FEED="https://nuget.pkg.github.com/Stafraen-Heilsa/index.json"
+        dotnet nuget add source --username ${{ inputs.nuget-username }} --password ${{ inputs.github-token }} --store-password-in-clear-text --name github "$NEW_FEED"
+        dotnet nuget list source
+
+    - name: Push nuget package to Github
+      shell: bash
+      run: dotnet nuget push ${{ inputs.packages-to-upload }} --api-key ${{ inputs.github-token }} --source "github" --skip-duplicate

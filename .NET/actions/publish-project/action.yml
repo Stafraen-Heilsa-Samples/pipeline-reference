@@ -1,0 +1,55 @@
+name: 'publish-project'
+description: Performs a dotnet publish for a given project
+inputs:
+  project-path:
+    description: Path to the project to publish, relative to the root folder of the solution
+    required: true
+outputs:
+  publish-path:
+    description: The path to the final project artifacts, this will be a list of the dlls and other published artifacts, ready for packaging
+    value: ${{ steps.publish.outputs.publish_path }}
+runs:
+  using: "composite"
+  steps:
+    - name: Generate Unique value based on timestamp for buildfolder
+      shell: bash
+      run: echo MYAPPFOLDER=myapp_$(date +%s) >> $GITHUB_ENV
+
+    - name: What is the top level directory structure?
+      shell: bash
+      run: |
+        echo "::group::Top level directory contents"
+        ls -a
+        echo "::endgroup::"
+
+    - name: What is the complete directory tree?
+      shell: bash
+      run: |
+        echo "::group::Full Directory Tree"
+        find . | sed -e "s/[^-][^\/]*\//  |/g" -e "s/|\([^ ]\)/└─ \1/"
+        echo "::endgroup::"
+
+    - name: Publish
+      id: publish
+      shell: bash
+      run: |
+        path_to_publish_to="${GITHUB_WORKSPACE}/${{ env.MYAPPFOLDER }}"
+        dotnet publish ${{inputs.project-path}} -c Release -o ${path_to_publish_to} /p:UseAppHost=false --no-restore --property:SolutionDir="${GITHUB_WORKSPACE}/"
+        echo "publish_path=${path_to_publish_to}" >> $GITHUB_OUTPUT
+
+    - name: Copy all docker files to output to be able to build docker image
+      shell: bash
+      run: cp Dockerfile* .dockerignore ${GITHUB_WORKSPACE}/${{ env.MYAPPFOLDER }}/
+
+    - name: Copy github files to output to be able to reference build files in later steps
+      shell: bash
+      run: |
+        mkdir -p ${GITHUB_WORKSPACE}/${{ env.MYAPPFOLDER }}/.github
+        cp -r .github/ ${GITHUB_WORKSPACE}/${{ env.MYAPPFOLDER }}/.github
+
+    - name: What is in the output folder?
+      shell: bash
+      run: |
+        echo "::group::Contents of the /${{ env.MYAPPFOLDER }} output folder"
+        find ${GITHUB_WORKSPACE}/${{ env.MYAPPFOLDER }} | sed -e "s/[^-][^\/]*\//  |/g" -e "s/|\([^ ]\)/└─ \1/"
+        echo "::endgroup::"

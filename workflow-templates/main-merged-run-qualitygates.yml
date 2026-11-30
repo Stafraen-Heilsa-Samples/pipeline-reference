@@ -1,0 +1,43 @@
+#
+# Main Branch workflow
+# This is run when the main branch is updated directly by a bypass-push, only used for admins to verify that
+# the build is OK. Only necessary for repos that allow bypass-pushes
+# Used to update sonarcloud quality information for the long lived main branch
+# Tasks:
+#   1. Builds and runs SonarCloud tests for the solution
+
+name: %SERVICE_NAME% main branch quality check post merge                          # <---- Replace with repo name
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: %SERVICE_NAME%                                                        # <---- Replace with repo name
+
+jobs:
+  quality-check:
+    if: github.repository_owner == 'Stafraen-Heilsa'
+    runs-on: ubuntu-latest
+    steps:
+      # Disabling shallow cloning by specifying the fetch depth
+      - name: Check out the source code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Build and quality check solution
+        id: publish
+        uses: Stafraen-Heilsa/github-actions/.NET/actions/build-and-test@main
+        with:
+          debug: true
+          version: "0.0.0"
+          test-project-path: "Tests/UnitTests/UnitTests.csproj"               # <---- Adapt if unit-tests are stored elsewhere
+          repository-token: ${{ secrets.REPOSITORY_TOKEN }}
+          repository-user: ${{ secrets.REPOSITORY_USER }}
+          sonar-token: ${{ secrets.SONAR_TOKEN }}                             # <---- Set up Repo secret with sonarcloud token (setup project in sonar first)
+          sonar-project-key: "<sonar-project-key>"                 # <---- Replace with sonarcloud project key
+          sonar-exclusions: "Tests/**, .github/**, .kube/**, .idea/**"        # <---- Adapt to what should be excluded wholesale in the project
+          dotnet-version: '10.x'                                               # <---- Adapt to .net version

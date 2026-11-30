@@ -1,0 +1,47 @@
+name: 'publish-tool'
+description: Performs a dotnet publish for a .NET tool project
+inputs:
+  project-path:
+    description: Path to the project to publish, relative to the root folder of the solution
+    required: true
+outputs:
+  publish-path:
+    description: The path to the final project artifacts, this will be a list of the dlls and other published artifacts, ready for packaging
+    value: ${{ steps.publish.outputs.publish_path }}
+runs:
+  using: "composite"
+  steps:
+    - name: What is the top level directory structure?
+      shell: bash
+      run: |
+        echo "::group::Top level directory contents"
+        ls -a
+        echo "::endgroup::"
+
+    - name: What is the complete directory tree?
+      shell: bash
+      run: |
+        echo "::group::Full Directory Tree"
+        find . | sed -e "s/[^-][^\/]*\//  |/g" -e "s/|\([^ ]\)/└─ \1/"
+        echo "::endgroup::"
+
+    - name: Build and Pack
+      id: publish
+      shell: bash
+      run: |
+        path_to_publish_to="${GITHUB_WORKSPACE}/nupkgs"
+        dotnet pack ${{ inputs.project-path }} -c Release -o ${path_to_publish_to} --property:SolutionDir="${GITHUB_WORKSPACE}/" --property:PackageOutputPath="${path_to_publish_to}" --include-source --nologo -p:SymbolPackageFormat=snupkg
+        echo "publish_path=${path_to_publish_to}" >> $GITHUB_OUTPUT
+
+    - name: Copy github files to output to be able to reference build files in later steps
+      shell: bash
+      run: |
+        mkdir -p ${GITHUB_WORKSPACE}/nupkgs/.github
+        cp -r .github/ ${GITHUB_WORKSPACE}/nupkgs/.github
+
+    - name: What is in the output folder?
+      shell: bash
+      run: |
+        echo "::group::Contents of the output folder"
+        find ${GITHUB_WORKSPACE}/nupkgs | sed -e "s/[^-][^\/]*\//  |/g" -e "s/|\([^ ]\)/└─ \1/"
+        echo "::endgroup::"
