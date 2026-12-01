@@ -40,6 +40,36 @@ Published, redacted copies of the shared pipeline building blocks that Stafræn 
 | `release/2025.02.16`, `release/2025.02.16-hotfix1` | `release/2025.02.16-rc1` | `release/` must not end in `-rcN` |
 | `test/2025.02.16-a` | `fix/login-bug`, `bugfix/login` | Prefix not in the allowed list |
 
+#### Handbook vs. the live check
+
+The handbook's branch table (Þróunarhandbók 6. útg., kafli 4.6; also kafli 5.2 and Viðaukar 5) is:
+
+| Type | Name format | Purpose | Environments |
+| --- | --- | --- | --- |
+| Feature | `feature/*` | New functionality | Not released; used to receive and review code |
+| Hotfix | `hotfix/YYYY.MM.DD-DESCRIPTION` | Temporary fix of code running in production | Pre-Production, Production |
+| QA | `qa/YYYY.MM.DD-rcNN` | Test release, Pre-Production only | Pre-Production |
+| Release | `release/YYYY.MM.DD` or `release/YYYY.MM.DD-hotfixN` | Production release | Pre-Production, Production |
+
+The check above is not identical to the table:
+
+1. **`bug/` and `test/`** are accepted by the check, but they are not handbook branch types. Do not use them.
+2. **`hotfix/`:** the handbook requires a date and a description. The check accepts a hotfix without a date (`hotfix/fix-null-pointer`). It also **rejects** the handbook format when the description is a single word of 1 to 15 lowercase letters or digits (`hotfix/2025.02.16-loginfix` fails).
+   - Use a date and a hyphenated description, e.g. `hotfix/2025.02.16-fix-login-timeout`. That satisfies both.
+3. **`qa/`:** the check also accepts extra text before `-rcN` and a trailing `-hotfixN`. Use the plain handbook form, e.g. `qa/2025.02.16-rc1`.
+4. **`feature/`:** the handbook allows any `feature/*` name. The check rejects names that are only a date, or a date plus one short word. Start with a work-item reference or description, e.g. `feature/abc-123-add-cart-endpoint`.
+5. **Case:** the handbook requires the PR title to equal the branch name exactly. The check also requires both to be lowercase.
+6. **`dependabot/`** is an exception that exists only in the check, for Dependabot's own PRs.
+
+Other edition 6 rules that apply to pull requests:
+
+- **Forks:** contractors work only in their own fork and have no write access to `main`. All changes reach the buyer as a pull request from the fork (kafli 4.5; Viðaukar 4.2). Delete all forks and copies when the work ends.
+- **PR title** = branch name, exactly (kafli 4.6; Viðaukar 5).
+- **Scope:** a PR contains only changes for the defined task, with no unrelated clean-ups (kafli 10.1.1).
+- **`qa/` and `release/` PRs contain no file changes.** They are built from `main`, tagged and closed without merge (kafli 5.2; Viðaukar 6.7.2). The check enforces this.
+- **Hotfixes are merged back into `main`** after release (Viðaukar 4.3 and 4.5).
+- **Your own CI in the fork:** if you use GitHub Actions there, prefix your workflow files with `xternal-` and guard them so they do not run in the buyer's organization (Viðaukar 6.3.3 and 6.3.4).
+
 ### 2. Build and unit tests (`.NET/actions/build-and-test`, `publish-project`)
 
 - `dotnet restore` succeeds against the organization feed `https://nuget.pkg.github.com/Stafraen-Heilsa/index.json`.
@@ -51,17 +81,34 @@ Published, redacted copies of the shared pipeline building blocks that Stafræn 
 
 ### 3. Coverage
 
+**Edition 6 requirement** (Þróunarhandbók 6. útg., kafli 13.2.1, 13.2.2 and 6.3; Viðaukar 15.6):
+
+- Coverage of at least 80 % on new code.
+- Total coverage of at least 65 %, and it must not decrease between releases.
+- The buyer's SonarCloud quality gate enforces both thresholds. A PR that misses either one is rejected automatically, with no manual interpretation.
+
+**Current implementation:**
+
 - **Services (`build-and-test`):** coverage is collected with `dotnet-coverage` into `coverage.xml` and handed to
   SonarCloud. The action contains no numeric threshold of its own; the SonarCloud quality gate decides.
 - **NuGet libraries (`build-and-test-package`):** a Cobertura report is published with `minimum_coverage: 80`,
   `only_changed_files: true`. The step is `continue-on-error: true` and does not set a fail-below option, so as
   implemented 80 % is a reported target, not a pipeline failure.
-- With SonarCloud disabled in the templates, the coverage requirement (at least 80 % on changed code and 65 % overall)
-  is enforced by the automated AI review: missing it is a Critical finding. See `gervigreind`.
+- **Gap:** SonarCloud is disabled in the templates (section 4), so **no pipeline step currently fails a PR on coverage**.
+  Until it is enabled, the only automated check of the thresholds is the AI review, which reports a shortfall as a
+  Critical finding that blocks approval (see `gervigreind`, `kóðaskil/dotnet`). Meet the edition 6 numbers regardless:
+  they will be enforced by the pipeline when the quality gate is switched on.
 
 ### 4. SonarCloud quality gate
 
-- **Currently disabled in the SH templates.** The action's own default is `sonar-disabled: 'false'`, but the workflows in
+**Edition 6 requirement:** every PR must pass the buyer's SonarCloud quality gate, which stops the process when the
+criteria are not met (Þróunarhandbók 6. útg., kafli 6.4 and 24.1.2; Viðaukar 15.6). The gate uses clean-as-you-code
+(new code is compared with the current state of the codebase) and treats code-analysis warnings as errors.
+The buyer owns its settings; they may not be changed without formal approval (kafli 6.4).
+
+**Current implementation:**
+
+- **Disabled in the SH templates.** The action's own default is `sonar-disabled: 'false'`, but the workflows in
   the template repositories (and the reference repositories in this lausnabanki) pass `sonar-disabled: true`.
   The generic copies in `workflow-templates/` do not set it.
 - When enabled, the scanner starts with `/d:sonar.qualitygate.wait=true`, so a failed quality gate fails the job.
