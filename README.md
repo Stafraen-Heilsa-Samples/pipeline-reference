@@ -122,6 +122,11 @@ The buyer owns its settings; they may not be changed without formal approval (ka
 - Written with `sed` into `Directory.Build.props` (or `version-file-path`): `<VersionPrefix>`, `<VersionSuffix>`,
   `<Version>`, `<FileVersion>`, `<InformationalVersion>`. The elements must already be present in the file.
 - `nuget-push` uses `--skip-duplicate`: an existing version is skipped, not overwritten.
+- **Exception to the handbook's CalVer.** Þróunarhandbók 6. útg., Viðauki 7 ("Útgáfunúmer og merking") sets `YYYY.0M.0D-breyta`
+  for software released to environments (Git tags, Docker images). NuGet libraries are the documented exception: they
+  use the four-part numeric `YYYY.MM.DD.HHMM`, because NuGet treats any `-suffix` as a pre-release, so a CalVer suffix
+  such as `-rc1` would make every release a pre-release and break version ordering for consumers. NuGet drops leading
+  zeros, so a build at 18:30 on 22 September 2026 is `2026.9.22.1830`.
 
 ### 6. Automated AI review
 
