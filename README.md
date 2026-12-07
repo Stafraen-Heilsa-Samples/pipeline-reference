@@ -42,33 +42,41 @@ Published, redacted copies of the shared pipeline building blocks that Stafræn 
 
 #### Handbook vs. the live check
 
-The handbook's branch table (Þróunarhandbók 6. útg., kafli 4.6; also kafli 5.2 and Viðaukar 5) is:
+The handbook's branch table (the delivery handbook (Handbók um afhendingu hugbúnaðar), chapter 6.3; release rules in chapter 14) is:
 
 | Type | Name format | Purpose | Environments |
 | --- | --- | --- | --- |
-| Feature | `feature/*` | New functionality | Not released; used to receive and review code |
+| Feature | `feature/<description>` | New functionality or a change | Not released; used to receive and review code |
+| Bug | `bug/<description>` | Bug fix | Not released; used to receive and review code |
 | Hotfix | `hotfix/YYYY.MM.DD-DESCRIPTION` | Temporary fix of code running in production | Pre-Production, Production |
+| Test | `test/YYYY.MM.DD` | Release to the development environment (empty PR) | Development |
 | QA | `qa/YYYY.MM.DD-rcNN` | Test release, Pre-Production only | Pre-Production |
 | Release | `release/YYYY.MM.DD` or `release/YYYY.MM.DD-hotfixN` | Production release | Pre-Production, Production |
 
 The check above is not identical to the table:
 
-1. **`bug/` and `test/`** are accepted by the check, but they are not handbook branch types. Do not use them.
+1. **`bug/`:** a handbook branch type for bug fixes, and the check accepts the name, but a `bug/` PR that changes files
+   fails the file-change check (note 4 under section 1: it exempts `bugfix`, not `bug`). Until the live check is fixed, open
+   bug fixes as `feature/`. `test/YYYY.MM.DD` works as implemented.
 2. **`hotfix/`:** the handbook requires a date and a description. The check accepts a hotfix without a date (`hotfix/fix-null-pointer`). It also **rejects** the handbook format when the description is a single word of 1 to 15 lowercase letters or digits (`hotfix/2025.02.16-loginfix` fails).
    - Use a date and a hyphenated description, e.g. `hotfix/2025.02.16-fix-login-timeout`. That satisfies both.
 3. **`qa/`:** the check also accepts extra text before `-rcN` and a trailing `-hotfixN`. Use the plain handbook form, e.g. `qa/2025.02.16-rc1`.
-4. **`feature/`:** the handbook allows any `feature/*` name. The check rejects names that are only a date, or a date plus one short word. Start with a work-item reference or description, e.g. `feature/abc-123-add-cart-endpoint`.
+4. **`feature/`:** the handbook requires a description or work-item reference, not only a date. The check also rejects a date plus one short word. Start with a work-item reference or description, e.g. `feature/abc-123-add-cart-endpoint`.
 5. **Case:** the handbook requires the PR title to equal the branch name exactly. The check also requires both to be lowercase.
 6. **`dependabot/`** is an exception that exists only in the check, for Dependabot's own PRs.
 
 Other edition 6 rules that apply to pull requests:
 
-- **Forks:** contractors work only in their own fork and have no write access to `main`. All changes reach the buyer as a pull request from the fork (kafli 4.5; Viðaukar 4.2). Delete all forks and copies when the work ends.
-- **PR title** = branch name, exactly (kafli 4.6; Viðaukar 5).
+- **Where the PR comes from:** you may develop in your own fork, but you deliver by pushing the branch to the buyer's
+  repository and opening the pull request there. AI review, the review document and decisions need the branch in the
+  buyer's repository; pull requests from a fork do not pass the decision gate. You have write access to branches, not to
+  `main` (the delivery handbook (Handbók um afhendingu hugbúnaðar), chapters 6.2 and 12). Delete all forks and copies
+  when the work ends (chapter 6.1).
+- **PR title** = branch name, exactly, in lowercase (the delivery handbook, chapter 6.3).
 - **Scope:** a PR contains only changes for the defined task, with no unrelated clean-ups (kafli 10.1.1).
-- **`qa/` and `release/` PRs contain no file changes.** They are built from `main`, tagged and closed without merge (kafli 5.2; Viðaukar 6.7.2). The check enforces this.
-- **Hotfixes are merged back into `main`** after release (Viðaukar 4.3 and 4.5).
-- **Your own CI in the fork:** if you use GitHub Actions there, prefix your workflow files with `xternal-` and guard them so they do not run in the buyer's organization (Viðaukar 6.3.3 and 6.3.4).
+- **`qa/` and `release/` PRs contain no file changes.** They are built from `main`, tagged and closed without merge (the delivery handbook (Handbók um afhendingu hugbúnaðar), chapters 14 and 14.5). The check enforces this.
+- **Hotfixes are merged back into `main`** after release (the delivery handbook (Handbók um afhendingu hugbúnaðar), chapters 14.2 and 14.4).
+- **Your own CI in the fork:** if you use GitHub Actions there, prefix your workflow files with `xternal-` and guard them so they do not run in the buyer's organization (Viðaukar 6.2.3 and 6.2.4).
 
 ### 2. Build and unit tests (`.NET/actions/build-and-test`, `publish-project`)
 
@@ -102,9 +110,9 @@ Other edition 6 rules that apply to pull requests:
 ### 4. SonarCloud quality gate
 
 **Edition 6 requirement:** every PR must pass the buyer's SonarCloud quality gate, which stops the process when the
-criteria are not met (Þróunarhandbók 6. útg., kafli 6.4 and 24.1.2; Viðaukar 15.6). The gate uses clean-as-you-code
+criteria are not met (the delivery handbook (Handbók um afhendingu hugbúnaðar), chapter 7.3; Þróunarhandbók 6. útg., kafli 24.1.2; Viðaukar 15.6). The gate uses clean-as-you-code
 (new code is compared with the current state of the codebase) and treats code-analysis warnings as errors.
-The buyer owns its settings; they may not be changed without formal approval (kafli 6.4).
+The buyer owns its settings; they may not be changed without formal approval (the delivery handbook, chapter 7.3).
 
 **Current implementation:**
 
