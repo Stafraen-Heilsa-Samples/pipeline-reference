@@ -229,8 +229,9 @@ runs:
           console.log("Branch prefix: " + prefix);
           console.log("Allow files in deploy branches: " + allowFilesInDeployBranches);
 
-          // Only feature, hotfix and bugfix branches are allowed to contain file modifications
-          const allowedPrefixes = ['feature', 'hotfix', 'bugfix', 'dependabot'];
+          // Only feature, bug and hotfix branches (and Dependabot) are allowed to contain file modifications
+          // (Handbók um afhendingu hugbúnaðar 6.3). The naming check above accepts bug/, not bugfix/.
+          const allowedPrefixes = ['feature', 'bug', 'hotfix', 'dependabot'];
           if (allowedPrefixes.includes(prefix)) {
             console.log("Branch prefix '" + prefix + "' is allowed to contain file changes. Skipping check.");
             return;
@@ -262,7 +263,7 @@ runs:
           if (fileCount > 0) {
             core.setFailed(
               "ERROR: The '" + prefix + "/' branch contains " + fileCount + " modified file(s). " +
-              "Branches with the prefix 'qa/' or 'release/' are reserved exclusively for deployments and tagging and must NOT contain any file changes. " +
+              "Branches with the prefix 'test/', 'qa/' or 'release/' are reserved exclusively for deployments and tagging and must NOT contain any file changes. " +
               "Please use the 'feature/' prefix for all PRs and branches that contain code or file modifications (e.g. 'feature/my-change-description'). " +
               "Only 'feature/', 'hotfix/' and 'bug/' branches are allowed to include file changes."
             );

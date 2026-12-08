@@ -17,17 +17,15 @@ Published, redacted copies of the shared pipeline building blocks that Stafræn 
 
 | Prefix | Rule as implemented | File changes allowed |
 | --- | --- | --- |
-| `feature/`, `hotfix/`, `bug/` | Whole name matches `(feature\|hotfix\|bug)\/.+` and is **not** a whole match of `(feature\|hotfix\|bug)\/[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\-[0-9a-z]{1,15})?` | `feature/`, `hotfix/` yes. `bug/`: see note |
+| `feature/`, `hotfix/`, `bug/` | Whole name matches `(feature\|hotfix\|bug)\/.+` and is **not** a whole match of `(feature\|hotfix\|bug)\/[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\-[0-9a-z]{1,15})?` | Yes |
 | `qa/`, `release/`, `test/` | Whole name matches `(qa\|release\|test)\/[0-9]{4}\.[0-9]{2}\.[0-9]{2}(\-[0-9a-z]{1,15})?(\-hotfix[0-9]{1,4})?` | No |
 | `qa/` (additional) | Must match `qa\/[0-9]{4}\.[0-9]{2}\.[0-9]{2}([A-Zaz0-9\-\_]*)(\-rc[0-9]{1,4})(\-hotfix[0-9]{1,4})?$` (ends in `-rcN`, optionally `-hotfixN`) | No |
 | `release/` (additional) | Must **not** match `release\/[0-9]{4}\.[0-9]{2}\.[0-9]{2}([A-Zaz0-9\-\_]*)(\-rc[0-9]{1,4})$` (never ends in `-rcN`) | No |
 | `dependabot/` | Accepted only when the PR author is `dependabot[bot]`; title is not checked | Yes |
 
 3. **`qa/`, `release/` and `test/` pull requests must contain no file changes** (unless the repository sets
-   `allow-files-in-deploy-branches: true`). All code changes go in a `feature/` branch.
-4. **Note on `bug/`:** the name check accepts `bug/…`, but the file-change check only exempts `feature`, `hotfix`,
-   `bugfix` and `dependabot`. A `bug/` PR that contains files therefore fails as implemented. Use `feature/` or `hotfix/`.
-5. Editing a PR body or base branch (an `edited` event that does not change the title) fails the check if the workflow
+   `allow-files-in-deploy-branches: true`). All code changes go in a `feature/`, `bug/` or `hotfix/` branch.
+4. Editing a PR body or base branch (an `edited` event that does not change the title) fails the check if the workflow
    listens for `edited`. The published template does not.
 
 | Valid | Invalid | Why invalid |
@@ -55,9 +53,8 @@ The handbook's branch table (the delivery handbook (Handbók um afhendingu hugb�
 
 The check above is not identical to the table:
 
-1. **`bug/`:** a handbook branch type for bug fixes, and the check accepts the name, but a `bug/` PR that changes files
-   fails the file-change check (note 4 under section 1: it exempts `bugfix`, not `bug`). Until the live check is fixed, open
-   bug fixes as `feature/`. `test/YYYY.MM.DD` works as implemented.
+1. **`bug/`:** accepted by the name check and allowed to change files, as the handbook requires.
+   `test/YYYY.MM.DD` works as implemented.
 2. **`hotfix/`:** the handbook requires a date and a description. The check accepts a hotfix without a date (`hotfix/fix-null-pointer`). It also **rejects** the handbook format when the description is a single word of 1 to 15 lowercase letters or digits (`hotfix/2025.02.16-loginfix` fails).
    - Use a date and a hyphenated description, e.g. `hotfix/2025.02.16-fix-login-timeout`. That satisfies both.
 3. **`qa/`:** the check also accepts extra text before `-rcN` and a trailing `-hotfixN`. Use the plain handbook form, e.g. `qa/2025.02.16-rc1`.
@@ -138,7 +135,7 @@ The buyer owns its settings; they may not be changed without formal approval (th
 
 ### 6. Automated AI review
 
-An automated AI review runs on pull requests. Its criteria are published in the lausnabanki repository `gervigreind`.
+An automated AI review runs on pull requests from `feature/`, `bug/` and `hotfix/` branches (delivery handbook 8.1); it pushes no auto-fixes to `hotfix/` branches (8.4). Its criteria are published in the lausnabanki repository `gervigreind`.
 
 ## Run the same checks locally
 
